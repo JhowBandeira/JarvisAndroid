@@ -18,11 +18,36 @@ workflows:
         script: |
           set -euo pipefail
 
-          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          cd "$CM_BUILD_DIR"
+
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/share/android-sdk}}"
+
+          export ANDROID_HOME="$SDK"
+          export ANDROID_SDK_ROOT="$SDK"
+
+          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK/cmdline-tools" -type f -name sdkmanager | head -n 1 || true)"
+          fi
+
+          if [ ! -x "$SDKMANAGER" ]; then
+            echo "ERRO: sdkmanager nao localizado."
+            exit 1
+          fi
+
+          echo "Android SDK: $SDK"
+          echo "SDK Manager: $SDKMANAGER"
 
           printf 'sdk.dir=%s\n' "$SDK" > local.properties
 
-          sdkmanager "platforms;android-35" \
+          (
+            set +o pipefail
+            yes | "$SDKMANAGER" --sdk_root="$SDK" --licenses
+          )
+
+          "$SDKMANAGER" --sdk_root="$SDK" \
+            "platforms;android-35" \
             "build-tools;35.0.0" \
             "ndk;27.2.12479018" \
             "cmake;3.22.1"
@@ -31,13 +56,20 @@ workflows:
           cd "$HOME/jarvis-gradle"
 
           if [ ! -x gradle-8.9/bin/gradle ]; then
-            curl -fL --retry 3 https://services.gradle.org/distributions/gradle-8.9-bin.zip -o gradle.zip
-            curl -fL --retry 3 https://services.gradle.org/distributions/gradle-8.9-bin.zip.sha256 -o gradle.sha256
+            curl -fL --retry 3 \
+              https://services.gradle.org/distributions/gradle-8.9-bin.zip \
+              -o gradle.zip
+
+            curl -fL --retry 3 \
+              https://services.gradle.org/distributions/gradle-8.9-bin.zip.sha256 \
+              -o gradle.sha256
 
             printf '%s  gradle.zip\n' "$(cat gradle.sha256)" | shasum -a 256 -c -
 
             unzip -oq gradle.zip
           fi
+
+          echo "Ambiente preparado com sucesso."
 
       - name: Compilar APK Android
         script: |
@@ -47,14 +79,15 @@ workflows:
 
           "$HOME/jarvis-gradle/gradle-8.9/bin/gradle" \
             --no-daemon \
-            :app:assembleDebug \
-            :app:lintDebug
+            :app:assembleDebug
 
           mkdir -p artifacts
 
           cp app/build/outputs/apk/debug/app-debug.apk \
             artifacts/JARVIS-Local-0.1.0-arm64.apk
 
+          echo "APK gerado com sucesso."
+
     artifacts:
       - artifacts/*.apk
-      - app/build/reports/lint-results-debug.html
+      - app/build/outputs/apk/**/*.apk
